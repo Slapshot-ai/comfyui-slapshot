@@ -57,9 +57,14 @@ _load_dotenv()
 BASE_URL = os.environ.get("SLAPSHOT_BASE_URL", "https://autopilot.slapshot.ai").rstrip("/")
 _ENV_API_KEY = os.environ.get("SLAPSHOT_API_KEY", "").strip() or _load_config_ini()
 
-POLL_INTERVAL_SECONDS = 60
+POLL_INTERVAL_SECONDS = 30
 REQUEST_TIMEOUT = 30
 MAX_POLL_SECONDS = 10 * 60 * 60  # 10 hours
+
+GPU_OUTAGE_MESSAGE = (
+    "There is high usage at the moment which may result in delays.\n"
+    "Your job has been submitted and we will email you as soon as it is completed."
+)
 
 _MASK_FILENAME_RE = re.compile(r"^\d{5}\.png$")
 
@@ -556,7 +561,11 @@ def _submit_and_poll(api_key: str, video_key: str, service_payload: dict,
     if not job_id:
         raise RuntimeError(f"[{log_prefix}] Unexpected response — no job_id: {resp.text[:300]}")
     print(f"[{log_prefix}] Job submitted. job_id={job_id}")
-    progress("Job submitted. Waiting for inference to start...")
+
+    submit_message = "Job submitted. Waiting for inference to start..."
+    if submit_data.get("is_gpu_outage"):
+        submit_message += "\n" + GPU_OUTAGE_MESSAGE
+    progress(submit_message)
 
     status_url = f"{BASE_URL}/api/jobs/{job_id}"
 
@@ -613,18 +622,22 @@ def _submit_and_poll(api_key: str, video_key: str, service_payload: dict,
                 return
 
             data = poll_resp.json()
-            percent   = data.get("percent_complete", 0)
-            total     = data.get("total", 0)
-            pending   = data.get("total_pending", 0)
-            running   = data.get("total_running", 0)
-            completed = data.get("total_completed", 0)
-            failed    = data.get("total_failed", 0)
-            cancelled = data.get("total_cancelled", 0)
+            percent       = data.get("percent_complete", 0)
+            total         = data.get("total", 0)
+            pending       = data.get("total_pending", 0)
+            running       = data.get("total_running", 0)
+            completed     = data.get("total_completed", 0)
+            failed        = data.get("total_failed", 0)
+            cancelled     = data.get("total_cancelled", 0)
+            is_gpu_outage = data.get("is_gpu_outage", False)
 
             if pbar is not None:
                 pbar.update_absolute(percent)
 
-            progress(f"Running inference... {percent}% complete")
+            status_message = f"Running inference... {percent}% complete"
+            if is_gpu_outage:
+                status_message += "\n" + GPU_OUTAGE_MESSAGE
+            progress(status_message)
 
             if total > 0 and pending == 0 and running == 0:
                 if completed == 0:
